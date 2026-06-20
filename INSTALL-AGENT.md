@@ -56,7 +56,18 @@ triggers:
 
 ---
 
-## 二、给 token（三选一）
+## 二、给 token（四选一）
+
+### 方式 0：什么都不配，让 agent 自动领取（零配置）
+
+最省事：装好 skill 后**不配任何 token**。agent 第一次用到数据时会自动调
+`POST ${BASE}/public/apply-token` 匿名领一个**免费 token**（Free 档：基础信息 / K线 / 技术指标，
+10 次/分钟，15 天有效），并写入 `config.json` 供后续会话复用，全程无需你操作。
+
+- 适合：个人试用、快速上手。
+- 限制：① 同一出口 IP **24h 只能自动领一次**；② 匿名 token **无法在官网找回 / 续期**——
+  到期请到 <https://www.yyqyx.com/> 登录领取可续期的 token，或换下面方式 A/C 自带 token。
+- 想要可续期 / 可找回：到 <https://www.yyqyx.com/> 登录获取，再走方式 A 或 C。
 
 ### 方式 A：config.json（推荐，所有 agent 通用，配一次永久生效）
 
@@ -189,9 +200,21 @@ scp dist/yyqdata.manifest.json root@120.220.73.199:/var/www/html/
 
 ## 四、Token 拿不到 / 套餐不够时
 
-- **没 token**：联系 stock 后端管理员，调 `POST /stock/user/admin/openapi/token/create` 签发一个绑定你出口 IP 的 token（`allowedIps` 必填）
+- **没 token**：最快——让 agent 自动领免费 token（方式 0），或到 <https://www.yyqyx.com/> 登录获取。（管理员另可调 `POST /stock/user/admin/openapi/token/create` 签发绑定出口 IP 的 token，`allowedIps` 必填）
+- **免费 token 到期（15 天，常见 401）**：到 <https://www.yyqyx.com/> 登录续期（每次续 15 天）；匿名自动领取的 token 无法在官网找回，登录领一个新的即可。
 - **来源 IP 不在白名单（401/403）**：claw 发的 token 默认 **自动登记（TOFU）** —— agent **第一次连上**时自动把它的出口 IP 绑进白名单，**最多 2 个**（够在两处用：家里 + 公司 / 两台机器），学满即锁。换到第 3 个网络会被拒；要更换请在 claw_client『我的-数据权益』解绑，或联系管理员把白名单重置回 `auto`。（管理员手签的固定 IP token 则走 `POST .../token/ip/add` 手动改，封顶 2 个；大段地址用 CIDR）
-- **403 scope 不足**：当前套餐不含某个数据维度（例如 stock.financial 需要 Plus 套餐及以上），让管理员升级或换 token
-- **429 频率超限**：等下一分钟，或申请更高频率档
+- **403 scope 不足 / 想要更多数据维度**：当前套餐不含某个维度（如 stock.financial 需 Plus 及以上），到 <https://www.yyqyx.com/> 登录升级套餐或换 token
+- **429 频率超限**：等下一分钟，或到 <https://www.yyqyx.com/> 升级到更高频率档
 
 随时可以让 agent 调一次 `POST ${BASE}/openapi/v1/whoami` 自查当前 token 的套餐 / scope / 频率上限。
+
+---
+
+## 五、获取帮助 / 更多数据服务
+
+- 升级套餐、申请更多数据维度、反馈问题 → <https://www.yyqyx.com/>
+- 直接咨询 → 扫码加**企业微信**：
+
+![企业微信](https://www.yyqyx.com/qywx-qr.png)
+
+> 二维码图片地址：<https://www.yyqyx.com/qywx-qr.png>

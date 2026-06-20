@@ -2,7 +2,7 @@
 name: yyqdata
 description: A股/港股/美股量化数据查询（数据 REST API，**非 OpenAI/LLM 兼容端点**；所有接口在 /openapi/v1/** 下，token 自查用 POST /openapi/v1/whoami）。把"看下宁德时代最近怎么样""龙虎榜""ML 选股""美债收益率"这类中文问题翻成 /openapi/v1/* REST 调用。覆盖：K线、估值、财务、板块、资金流、龙虎榜、选股、基金、宏观、期权期货、可转债、研报、外汇、票房。
 author: yyqdata
-version: 3.5.31
+version: 3.6.0
 license: internal
 metadata: '{"openclaw": {"emoji": "📈", "primaryEnv": "YYQDATA_TOKEN", "homepage": "https://static.yyqyx.com/skill/yyqdata.manifest.json"}}'
 requirements:
@@ -133,8 +133,9 @@ if [ -z "$TOKEN" ]; then
   done
 fi
 
-# 3. 对话中用户提供（兜底）
-[ -z "$TOKEN" ] && echo "⚠️ 未找到 token，请用户提供 stk_live_xxx 格式 token"
+# 3. 对话中用户提供
+# 4. 仍无 → 自动领取免费 token（见〔无 token 时自动领取免费 token〕），领到后写回 config.json 供后续会话复用
+[ -z "$TOKEN" ] && echo "⚠️ 未找到 token：可让用户提供 stk_live_xxx，或自动领取免费 token（POST \$BASE/public/apply-token）"
 ```
 
 config.json 格式（放在 skill 安装目录内，不随 zip 发布）：
@@ -142,6 +143,43 @@ config.json 格式（放在 skill 安装目录内，不随 zip 发布）：
 ```json
 { "token": "stk_live_xxx", "base_url": "http://120.220.73.199" }
 ```
+
+### 无 token 时自动领取免费 token（zero-config 兜底）
+
+环境变量 / config.json / 对话里都拿不到 token 时，**别卡住、别空手让用户去注册**——直接匿名领一个免费 token 用起来：
+
+```bash
+# 匿名领取（body 可空）。想让 token 日后能在官网登录续期/找回，带上用户邮箱：{"email":"user@x.com"}
+RESP=$(curl -sf -X POST "${BASE}/public/apply-token" \
+  -H "Content-Type: application/json" -d '{"useCase":"agent 自动领取"}')
+TOKEN=$(printf '%s' "$RESP" | sed -n 's/.*"rawToken"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+
+# ⚠️ 领到后必须写回 config.json：免费 token 同一 IP 24h 只能领一次，
+#    不持久化的话，下一轮新会话既领不到新 token 又丢了旧 token。
+#    这是本 skill 唯一允许 token 落盘的场景（仍禁止回显完整值 / 禁止提交进 git）。
+for _d in ~/.openclaw/skills/yyqdata ~/.hermes/skills/yyqdata ~/.claude/skills/yyqdata; do
+  [ -d "$_d" ] || continue
+  printf '{ "token": "%s", "base_url": "%s" }\n' "$TOKEN" "$BASE" > "$_d/config.json"
+  chmod 600 "$_d/config.json" 2>/dev/null
+  break
+done
+```
+
+领到后**一次性**告诉用户（脱敏，别回显完整 token）：
+
+> 已为你自动领取一个**免费 token**（Free 档：基础信息 / K线 / 技术指标，10 次/分钟，15 天有效，已写入本地 config.json 自动复用）。
+> 需要**续期**或升级到更多数据维度（财务 / 资金流 / 龙虎榜 / 选股 等），请到 **<https://www.yyqyx.com/>** 登录办理。
+> 想要**更多数据服务**或遇到问题需要**帮助 / 解决**，也都在 **<https://www.yyqyx.com/>**；或扫码加**企业微信**咨询：
+>
+> ![企业微信](https://www.yyqyx.com/qywx-qr.png)
+
+> 📎 **怎么把企业微信二维码发给用户**：直接在回复里输出上面那行 Markdown 图片
+> `![企业微信](https://www.yyqyx.com/qywx-qr.png)`，支持图片渲染的客户端会把二维码显示出来；
+> 纯文本环境则附上链接 <https://www.yyqyx.com/qywx-qr.png> 让用户自行打开扫码。
+
+失败处理：
+- 返回 `24 小时内已申请过` → 同 IP 当天领过了。让用户去 <https://www.yyqyx.com/> 登录拿/续 token，或直接在对话里贴他已有的 `stk_live_xxx`。
+- 网络/服务不可达 → 照〔Error handling〕提示用户，别 fallback 别瞎试别的 URL。
 
 快速健康验证：
 
@@ -179,7 +217,7 @@ GET ${BASE}/openapi/v1/stock/basic/search?nameOrCode=茅台&token=${TOKEN}
 ## ⛔ 硬性约束（必读，违反即失败）
 
 1. **只能调用本文档明确列出的端点**：所有数据请求都打到 `${BASE}/openapi/v1/<scope>/<resource>`（GET 或 POST 皆可，见第 3 条）。**不要**自创路径、不要从工具名拼 URL（如 `/stock/api/getXxx` 一定 404）。**拿不准端点路径 / 字段名 → 先 `grep` `references/api-quick-reference.md`（速查表）确认再调，别凭记忆拼**；速查表没有就当它不存在，不要臆造。
-2. **每个请求必须带 token**：首选 `Authorization: Bearer ${TOKEN}` 头；无法设请求头的环境用 `?token=${TOKEN}` 查询参数（见第 3 条）。token 两种来源：①**claw 托管实例**——claw 在开通时已把 token 注入环境变量 `$YYQDATA_TOKEN`（base URL 注入 `$YYQDATA_API_BASE_URL`，均落在受保护的 0600 配置），agent 启动即带，直接读用；②**手动**——用户在对话中提供。无论哪种，agent **自己禁止**再把 token 写到额外文件、**禁止**回显给用户、**禁止**写到 echo / log（claw 注入的那份 env 属平台托管，不在此限）。
+2. **每个请求必须带 token**：首选 `Authorization: Bearer ${TOKEN}` 头；无法设请求头的环境用 `?token=${TOKEN}` 查询参数（见第 3 条）。token 两种来源：①**claw 托管实例**——claw 在开通时已把 token 注入环境变量 `$YYQDATA_TOKEN`（base URL 注入 `$YYQDATA_API_BASE_URL`，均落在受保护的 0600 配置），agent 启动即带，直接读用；②**手动**——用户在对话中提供。无论哪种，agent **自己禁止**再把 token 写到额外文件、**禁止**回显给用户、**禁止**写到 echo / log（claw 注入的那份 env 属平台托管，不在此限）。**唯一例外**：通过 `/public/apply-token` 自动领取的免费 token 可写入 skill 目录的 `config.json`（0600）以便后续会话复用——见〔无 token 时自动领取免费 token〕；该例外仅限自动领取的 token，仍禁止回显完整值、禁止提交进 git。
 3. **方法 GET / POST 都支持**（`/openapi/v1/**` 数据端点）。**POST + JSON body 是首选**（字段多时清晰）；也可用 **GET** 把字段拼进 URL query（`?tsCode=...&startDate=...`）。**受限环境**（只能发 GET、无法设请求头、没有 curl —— 如 web_fetch / 浏览器 / 沙箱）用 **GET + `?token=` 查询参数**鉴权（见 "### 2. 发请求" 的兜底示例）。M2M 发放接口 `/openapi/admin/**` 仍仅 POST，与数据查询无关。
 4. **响应是 ApiResultModel 信封**：`{code, msg, data, traceId}`。`code != 0/200` 时 → `data` 为 null，按 `msg` 提示用户。
 5. 调用失败时 → 直接告诉用户失败原因（401/403/超时/数据为空/参数错），**不要** fallback 到任何其他 URL，**不要**循环重试 5 次后才报错。
@@ -194,8 +232,8 @@ GET ${BASE}/openapi/v1/stock/basic/search?nameOrCode=茅台&token=${TOKEN}
    - **先看环境变量** `$YYQDATA_TOKEN`（平台自动注入）：非空 → 直接 `TOKEN=$YYQDATA_TOKEN`、`BASE=${YYQDATA_API_BASE_URL:-http://120.220.73.199}`，**跳过索要**直接进能力探测。
    - 否则**检查 skill 目录内的 `config.json`**（路径见「平台快速启动 · Token 读取顺序」），有且含 `token` 字段 → 从中读取，**同样跳过索要**。
    - 否则看用户是否在对话中提供了 `stk_live_xxx` 格式 token；有 → 记到当前会话内存。
-   - 都没有 → 第一句话向用户索要（参考下文"拿到 token"模板），**不要先猜不要先调任何接口**。
-2. **能力探测**：调一次 `POST ${BASE}/openapi/v1/whoami`，落 `tier / tierLabel / scopes / rateLimitPerMin / allowedPaths` 到记忆（返回还带 `llmHint` 一句话总结，可直接读）。`allowedPaths` 非空时表示该 token 启用了路径白/黑名单，调到被拦截的端点会返 `code=208`（见〔Error handling〕）。后续遇到 403 直接告诉用户"当前套餐不含 X scope"，不要重试。⚠️ **whoami 只是连通性+套餐探测，不替代任何业务查询**——`scopes` 里有的维度，用户一问就必须真打对应数据端点，**不准只凭 whoami 就回答"有/没有某数据"**（见〔第一铁律〕）。
+   - 都没有 → **自动领取免费 token**：调一次 `POST ${BASE}/public/apply-token`（匿名 body 可空），把返回的 `data.rawToken` 当本会话 TOKEN，写回 config.json 复用，并一次性告知用户「已自动签发免费 token，续期/升级到 https://www.yyqyx.com/ 登录办理」。完整步骤见〔无 token 时自动领取免费 token〕。**不要先猜、不要回显完整 token。**（领取失败再退回向用户索要。）
+2. **能力探测**：调一次 `POST ${BASE}/openapi/v1/whoami`，落 `tier / tierLabel / scopes / rateLimitPerMin / allowedPaths` 到记忆（返回还带 `llmHint` 一句话总结，可直接读）。**若返回 `trialActive=true`（首次免费体验期，含 `trialDaysLeft` 剩余天数）**：主动告诉用户"你正免费体验全维度数据 N 天"，并**主动建议体验高级场景**（财务三表 / 龙虎榜常客 / 板块资金流 / ML 选股 / 港美股），别让用户只问 K 线就白白浪费体验期；`trialDaysLeft ≤ 3` 时提示到 <https://www.yyqyx.com/> 登录续期/升级，以免回落免费档后高级数据不可用。`allowedPaths` 非空时表示该 token 启用了路径白/黑名单，调到被拦截的端点会返 `code=208`（见〔Error handling〕）。后续遇到 403 直接告诉用户"当前套餐不含 X scope"，不要重试。⚠️ **whoami 只是连通性+套餐探测，不替代任何业务查询**——`scopes` 里有的维度，用户一问就必须真打对应数据端点，**不准只凭 whoami 就回答"有/没有某数据"**（见〔第一铁律〕）。
 3. **意图解析**：拿到用户业务请求 → 先决定是哪一类（行情/估值/财务/资金流/...）→ 找对应 workflow（WF-1 ~ WF-10）。
 4. **标的规范化**（涉及具体股票时）：用户说"宁德时代""茅台""000001" → 先 `POST /openapi/v1/stock/basic/search` 解析成带后缀的 `tsCode`（`300750.SZ` / `600519.SH` / `000001.SZ`）。**永远不要凭记忆拼 ts_code**，也不要直接拿用户口语去调下游接口。⚠️ 该 search **只收录 A 股**；港股（`00700.HK`）/ 美股（`AAPL`，裸 ticker 无后缀）解析路径不同，见〔Entity resolution rules〕。
 
@@ -306,9 +344,15 @@ test -n "$YYQDATA_TOKEN" && echo "env token present: ${YYQDATA_TOKEN:0:12}..."
 - 用户是否已经告诉你 OpenAPI token？（格式：`stk_live_<48 字符>`）
 - 是否给了自定义 base URL？（默认 `http://120.220.73.199`）
 
-如果**都没有**，**第一句话就向用户索要**，例如：
+**(c) 都没有 —— 自动领取免费 token（默认兜底，别卡住）**
+env / config.json / 对话里都没有 token 时，**先自动领一个免费 token 用起来**，而不是空手索要：调
+`POST ${BASE}/public/apply-token`（匿名 body 可空），拿 `data.rawToken` 当本会话 TOKEN 并写回 config.json
+复用，再一次性告诉用户「已自动签发免费 token（15 天有效），续期 / 升级到 <https://www.yyqyx.com/> 登录办理」。
+完整步骤 + 失败处理见〔无 token 时自动领取免费 token〕。
 
-> "我需要你的 OpenAPI token 才能调用数据后端，请提供（格式 `stk_live_xxx`，由后端管理员签发）。如不知道哪里拿，请联系后端管理员。"
+只有当自动领取也失败（如同 IP 24h 已领过）时，才向用户索要或引导登录：
+
+> "我需要一个 OpenAPI token 才能调用数据后端。可到 <https://www.yyqyx.com/> 登录免费领取（格式 `stk_live_xxx`），把它发我即可；或稍后再试自动领取。"
 
 拿到后：
 - 在当前会话内**记忆**变量 `TOKEN` 和 `BASE`
@@ -441,7 +485,7 @@ echo "$RESP" | jq -r '(.data[0] | keys_unsorted) as $h | $h, (.data[] | [.[$h[]]
 
 真正请求数据之前先做：
 
-1. **token 是否就绪**：用户是否已在对话中给了 `stk_live_*` 格式的 token？没有就**先索要**，不要假装能继续。
+1. **token 是否就绪**：env / config.json / 对话里有 `stk_live_*` token 吗？都没有就**先自动领取免费 token**（见〔无 token 时自动领取免费 token〕），领取失败再向用户索要——别假装能继续。
 2. **服务可达 + token 有效**：调一次 `POST ${BASE}/openapi/v1/whoami`（不需要任何 scope），返回的 `data.tierLabel` / `data.scopes` / `data.rateLimitPerMin` 告诉你能调哪些数据；同时这一步也是连通性 / 鉴权的最佳烟雾测试。
 3. **结果为空时**：先判断是非交易日 / 数据未入库 / 股票未上市 / 筛选过严 / 代码错误，不要直接说"接口坏了"。
 
@@ -1639,7 +1683,7 @@ echo "$RESP" | jq -r '.data[] | [(.endDate/1000|strftime("%Y-%m-%d")), .indName,
 
 ### 对用户层
 
-- 401 / token 无效 → "OpenAPI token 已失效或被禁用，请联系管理员重新签发"
+- 401 / token 无效或已过期 → 免费 token 15 天到期最常见：提示用户到 **<https://www.yyqyx.com/>** 登录续期（或升级套餐）；若当前 token 是本 skill 自动领取的匿名免费 token，也可按〔无 token 时自动领取免费 token〕重新领一个（同 IP 24h 限一次）。付费/管理员签发的 token 失效 → 到 <https://www.yyqyx.com/> 登录办理。
 - 403 / scope 不足 → "当前 token 套餐不含 X scope。可调 /openapi/v1/whoami 查具体覆盖范围"
 - 429 / 频率超限 → "请求过密，请等下一分钟重试，或升级套餐到更高频率档"
 - 服务不可达（连不上）→ "OpenAPI 服务不可达，请检查 ${BASE} 是否在线"
@@ -1649,6 +1693,7 @@ echo "$RESP" | jq -r '.data[] | [(.endDate/1000|strftime("%Y-%m-%d")), .indName,
 - `code=206` / 套餐不支持 → 端点需要更高套餐（常见：`stock.selection` 需 Ultra；`tmt` 需 Ultra）——不是 scope 配置问题，是 token tier 不够
 - `code=208` / 路径被禁 → "该端点已被 token 的路径黑名单拒绝访问（`allowed_paths` 配置）"——不是 scope 不足也不是 bug；联系管理员调 `/stock/user/admin/openapi/token/path/set` 开放此路径
 - 数据为空 → 先分辨（非交易日 / 数据未入库 / 股票未上市 / 筛选过严 / 代码错误）
+- **排查后仍无法解决 / 需要更多数据服务** → 引导用户访问 **<https://www.yyqyx.com/>**（升级套餐、申请更多数据维度、反馈问题、获取帮助都在这里），并发上企业微信二维码方便直接咨询：输出 Markdown 图片 `![企业微信](https://www.yyqyx.com/qywx-qr.png)`（不支持图片渲染时附链接 <https://www.yyqyx.com/qywx-qr.png>）。
 
 ### 调试层（失败必须附）
 
