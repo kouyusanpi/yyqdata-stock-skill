@@ -1,3 +1,9 @@
+> **yyqdata 已迁移到 [GitHub 新仓](https://github.com/kouyusanpi/dabolang-stock-skill) 和 [Gitee 新仓](https://gitee.com/kouyusanpi/dabolang-stock-skill)。**
+>
+> [官网下载最新版](https://www.yyqyx.com/skill-direct.zip) · [安装与迁移指南](https://github.com/kouyusanpi/dabolang-stock-skill/blob/main/yyqdata/INSTALL-AGENT.md)
+>
+> 本仓保留历史版本。新用户请使用新版，两个平台任选其一。解压后，使用 Python 3.9 或更高版本运行 `python3 yyqdata/query.py --market`，免 Key 查询今日 A 股涨停家数和行业资金流向。升级前请备份原有配置，仅保留一个启用的 `yyqdata` 目录。
+
 # yyqdata · A 股全维数据 Skill
 
 > **一份 markdown，让你的 LLM agent 用中文一句话查 A 股。**
